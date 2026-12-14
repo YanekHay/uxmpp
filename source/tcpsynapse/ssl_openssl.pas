@@ -101,6 +101,7 @@ type
     FSsl: PSSL;
     Fctx: PSSL_CTX;
     function SSLCheck: Boolean;
+    function ReportVerifyError: Boolean;
     function SetSslKeys: boolean;
     function Init(server:Boolean): Boolean;
     function DeInit: Boolean;
@@ -430,7 +431,11 @@ begin
 {$ENDIF}
     SslCtxSetCipherList(Fctx, FCiphers);
     if FVerifyCert then
-      SslCtxSetVerify(FCtx, SSL_VERIFY_PEER, nil)
+    begin
+      SslCtxSetVerify(FCtx, SSL_VERIFY_PEER, nil);
+      // trust the system CA store; CertCAFile (SetSslKeys) can add one more
+      SslCtxSetDefaultVerifyPaths(FCtx);
+    end
     else
       SslCtxSetVerify(FCtx, SSL_VERIFY_NONE, nil);
 {$IFNDEF CIL}
@@ -503,14 +508,36 @@ begin
       SSLCheck;
       Exit;
     end;
+{$IFNDEF CIL}
+    if FSNIHost <> '' then
+    begin
+      // SNI: lets the server pick the certificate for this name
+      SslCtrl(FSsl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name,
+        PAnsiChar(AnsiString(FSNIHost)));
+      // and make the handshake fail unless the certificate is for this name
+      if FVerifyCert and (SslSet1Host(FSsl, FSNIHost) <> 1) then
+      begin
+        FLastError := -1;
+        FLastErrorDesc := 'TLS: cannot check the certificate name ('
+          + 'SSL_set1_host needs OpenSSL 1.1.0 or newer)';
+        Exit;
+      end;
+    end;
+{$ENDIF}
+    ErrClearError;  // drop stale queue entries so SSLCheck reports this handshake
     x := sslconnect(FSsl);
     if x < 1 then
     begin
       SSLcheck;
+      ReportVerifyError;
+      if FLastError = 0 then
+      begin
+        FLastError := -1;
+        FLastErrorDesc := 'TLS handshake failed';
+      end;
       Exit;
     end;
-  if FverifyCert then
-    if GetVerifyCert <> 0 then
+    if FVerifyCert and ReportVerifyError then
       Exit;
     FSSLEnabled := True;
     Result := True;
@@ -827,6 +854,27 @@ begin
     Result := 1
   else
     Result := SslGetVerifyResult(FSsl);
+end;
+
+// If certificate verification is on and failed, put the reason
+// (e.g. "unable to get local issuer certificate", "hostname mismatch")
+// into LastError/LastErrorDesc and return True.
+function TSSLOpenSSL.ReportVerifyError: Boolean;
+var
+  v: integer;
+begin
+  Result := False;
+  if not FVerifyCert then
+    Exit;
+  v := GetVerifyCert;
+  if v = 0 then  // X509_V_OK
+    Exit;
+  Result := True;
+  FLastError := v;
+  FLastErrorDesc := 'TLS certificate verification failed: '
+    + X509VerifyCertErrorString(v);
+  if FSNIHost <> '' then
+    FLastErrorDesc := FLastErrorDesc + ' (expected ' + FSNIHost + ')';
 end;
 
 {==============================================================================}

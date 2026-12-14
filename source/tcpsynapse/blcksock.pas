@@ -1215,6 +1215,7 @@ type
     FTrustCertificate: Ansistring;
     FTrustCertificateFile: string;
     FVerifyCert: Boolean;
+    FSNIHost: string;
     FUsername: string;
     FPassword: string;
     FSSHChannelType: string;
@@ -1381,6 +1382,10 @@ type
      SSL/TLS servers.) When you are not server, but you are client, then if this
      property is @true, verify servers certificate.}
     property VerifyCert: Boolean read FVerifyCert write FVerifyCert;
+
+    {:Client: server name sent in the TLS SNI extension. When VerifyCert is
+     @true, the server certificate must also be issued for this name.}
+    property SNIHost: string read FSNIHost write FSNIHost;
 
     {:channel type for possible SSH connections}
     property SSHChannelType: string read FSSHChannelType write FSSHChannelType;
@@ -4071,6 +4076,7 @@ begin
   FLastError := 0;
   FLastErrorDesc := '';
   FVerifyCert := False;
+  FSNIHost := '';
   FSSLType := LT_all;
   FKeyPassword := '';
   FCiphers := '';
@@ -4094,6 +4100,7 @@ begin
   FUsername := Value.Username;
   FPassword := Value.Password;
   FVerifyCert := Value.VerifyCert;
+  FSNIHost := Value.SNIHost;
   FSSLType := Value.SSLType;
   FKeyPassword := Value.KeyPassword;
   FCiphers := Value.Ciphers;

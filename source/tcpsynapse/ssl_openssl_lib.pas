@@ -172,6 +172,9 @@ const
   SSL_MODE_AUTO_RETRY = $00000004;
   TLS1_2_VERSION = $0303;
   TLS1_3_VERSION = $0304;
+  // SSL_ctrl: SSL_set_tlsext_host_name (SNI) is a macro over it
+  SSL_CTRL_SET_TLSEXT_HOSTNAME = 55;
+  TLSEXT_NAMETYPE_host_name = 0;
 
   SSL_VERIFY_NONE = $00;
   SSL_VERIFY_PEER = $01;
@@ -707,6 +710,10 @@ var
   function SslGetPeerCertificate(ssl: PSSL):PX509;
   procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: Integer; arg2: PFunction);
   function SslCtxCtrl(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
+  function SslCtrl(ssl: PSSL; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
+  function SslCtxSetDefaultVerifyPaths(ctx: PSSL_CTX): Integer;
+  function SslSet1Host(ssl: PSSL; const HostName: AnsiString): Integer;
+  function X509VerifyCertErrorString(n: Integer): string;
   function SSLGetCurrentCipher(s: PSSL):SslPtr;
   function SSLCipherGetName(c: SslPtr): String;
   function SSLCipherGetBits(c: SslPtr; var alg_bits: Integer):Integer;
@@ -816,6 +823,10 @@ type
   TSslGetPeerCertificate = function(ssl: PSSL):PX509; cdecl;
   TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: Integer; arg2: SslPtr); cdecl;
   TSslCtxCtrl = function(ctx: PSSL_CTX; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt; cdecl;
+  TSslCtrl = function(ssl: PSSL; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt; cdecl;
+  TSslCtxSetDefaultVerifyPaths = function(ctx: PSSL_CTX): Integer; cdecl;
+  TSslSet1Host = function(ssl: PSSL; hostname: PAnsiChar): Integer; cdecl;
+  TX509VerifyCertErrorString = function(n: Integer): PAnsiChar; cdecl;
   TSSLGetCurrentCipher = function(s: PSSL):SslPtr; cdecl;
   TSSLCipherGetName = function(c: Sslptr):PChar; cdecl;
   TSSLCipherGetBits = function(c: SslPtr; alg_bits: PInteger):Integer; cdecl;
@@ -915,6 +926,10 @@ var
   _SslGetPeerCertificate: TSslGetPeerCertificate = nil;
   _SslCtxSetVerify: TSslCtxSetVerify = nil;
   _SslCtxCtrl: TSslCtxCtrl = nil;
+  _SslCtrl: TSslCtrl = nil;
+  _SslCtxSetDefaultVerifyPaths: TSslCtxSetDefaultVerifyPaths = nil;
+  _SslSet1Host: TSslSet1Host = nil;
+  _X509VerifyCertErrorString: TX509VerifyCertErrorString = nil;
   _SSLGetCurrentCipher: TSSLGetCurrentCipher = nil;
   _SSLCipherGetName: TSSLCipherGetName = nil;
   _SSLCipherGetBits: TSSLCipherGetBits = nil;
@@ -1263,6 +1278,43 @@ begin
     Result := _SslCtxCtrl(ctx, cmd, larg, parg)
   else
     Result := -1;
+end;
+
+// SSL_ctrl: backs per-connection macros such as SSL_set_tlsext_host_name (SNI).
+function SslCtrl(ssl: PSSL; cmd: Integer; larg: PtrInt; parg: SslPtr): PtrInt;
+begin
+  if InitSSLInterface and Assigned(_SslCtrl) then
+    Result := _SslCtrl(ssl, cmd, larg, parg)
+  else
+    Result := -1;
+end;
+
+// Trust the system CA store (e.g. /etc/ssl/certs).
+function SslCtxSetDefaultVerifyPaths(ctx: PSSL_CTX): Integer;
+begin
+  if InitSSLInterface and Assigned(_SslCtxSetDefaultVerifyPaths) then
+    Result := _SslCtxSetDefaultVerifyPaths(ctx)
+  else
+    Result := 0;
+end;
+
+// OpenSSL >= 1.1.0: the handshake's certificate check also requires that the
+// certificate is issued for HostName (RFC 6125). Returns 0 when unavailable,
+// so callers can refuse to continue instead of silently skipping the check.
+function SslSet1Host(ssl: PSSL; const HostName: AnsiString): Integer;
+begin
+  if InitSSLInterface and Assigned(_SslSet1Host) then
+    Result := _SslSet1Host(ssl, PAnsiChar(HostName))
+  else
+    Result := 0;
+end;
+
+function X509VerifyCertErrorString(n: Integer): string;
+begin
+  if InitSSLInterface and Assigned(_X509VerifyCertErrorString) then
+    Result := string(_X509VerifyCertErrorString(n))
+  else
+    Str(n, Result);
 end;
 
 function SSLGetCurrentCipher(s: PSSL):SslPtr;
@@ -1809,6 +1861,9 @@ begin
         _SslGetVersion := GetProcAddr(SSLLibHandle, 'SSL_get_version');
         _SslCtxSetVerify := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_verify');
         _SslCtxCtrl := GetProcAddr(SSLLibHandle, 'SSL_CTX_ctrl');
+        _SslCtrl := GetProcAddr(SSLLibHandle, 'SSL_ctrl');
+        _SslCtxSetDefaultVerifyPaths := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_default_verify_paths');
+        _SslSet1Host := GetProcAddr(SSLLibHandle, 'SSL_set1_host');
         _SslGetCurrentCipher := GetProcAddr(SSLLibHandle, 'SSL_get_current_cipher');
         _SslCipherGetName := GetProcAddr(SSLLibHandle, 'SSL_CIPHER_get_name');
         _SslCipherGetBits := GetProcAddr(SSLLibHandle, 'SSL_CIPHER_get_bits');
@@ -1816,6 +1871,7 @@ begin
 
         _X509New := GetProcAddr(SSLUtilHandle, 'X509_new');
         _X509Free := GetProcAddr(SSLUtilHandle, 'X509_free');
+        _X509VerifyCertErrorString := GetProcAddr(SSLUtilHandle, 'X509_verify_cert_error_string');
         _X509NameOneline := GetProcAddr(SSLUtilHandle, 'X509_NAME_oneline');
         _X509GetSubjectName := GetProcAddr(SSLUtilHandle, 'X509_get_subject_name');
         _X509GetIssuerName := GetProcAddr(SSLUtilHandle, 'X509_get_issuer_name');
@@ -1993,6 +2049,9 @@ begin
     _SslGetVersion := nil;
     _SslCtxSetVerify := nil;
     _SslCtxCtrl := nil;
+    _SslCtrl := nil;
+    _SslCtxSetDefaultVerifyPaths := nil;
+    _SslSet1Host := nil;
     _SslGetCurrentCipher := nil;
     _SslCipherGetName := nil;
     _SslCipherGetBits := nil;
@@ -2000,6 +2059,7 @@ begin
 
     _X509New := nil;
     _X509Free := nil;
+    _X509VerifyCertErrorString := nil;
     _X509NameOneline := nil;
     _X509GetSubjectName := nil;
     _X509GetIssuerName := nil;
