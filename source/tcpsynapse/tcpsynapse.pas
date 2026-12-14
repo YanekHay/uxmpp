@@ -30,6 +30,10 @@ type
     ProxyUsername,
     ProxyPassword: string;
     ProxyType: TProxyType;
+    // TLS (used by tsSSLConnect)
+    VerifyCert: Boolean;
+    CertCAFile,
+    TLSHostName: string;
   end;
 
   TTCPStatus = (tsConnect, tsDisconnect, tsSSLConnect,tsData);
@@ -46,6 +50,7 @@ type
     FData:string;
     FErrMsg:string;
     FIsConnected:Boolean; // internal check
+    FInTLSUpgrade:Boolean; // TLS errors are reported once, via OnSSLFailed
   protected
     procedure Execute;override;
     procedure DoAfterConnect(Sender:TObject);
@@ -82,6 +87,8 @@ type
     FProxyType: TProxyType;
     FProxyHost,FProxyPort,
     FProxyUser,FProxyPass:string;
+    FVerifyCert:Boolean;
+    FCertCAFile,FTLSHostName:string;
   protected
     procedure CreateTCPThread;
     procedure FreeTCPThread;
@@ -106,6 +113,11 @@ type
     property ProxyPort: string read FProxyPort write FProxyPort;
     property ProxyUsername: string read FProxyUser write FProxyUser;
     property ProxyPassword: string read FProxyPass write FProxyPass;
+    // TLS: verify the server certificate (system CA store + CertCAFile) and
+    // that it is issued for TLSHostName (also sent as SNI; default: Host)
+    property VerifyCert: Boolean read FVerifyCert write FVerifyCert;
+    property CertCAFile: string read FCertCAFile write FCertCAFile;
+    property TLSHostName: string read FTLSHostName write FTLSHostName;
 
     property OnConnected:TNotifyEvent read FOnConnected write FOnConnected;
     property OnDisconnected:TNotifyEvent read FOnDisconnected write FOnDisconnected;
@@ -150,7 +162,7 @@ begin
       end;
     HR_Error:
       begin
-        if (not FIsConnected) then Exit;
+        if (not FIsConnected) or FInTLSUpgrade then Exit;
         if Length(Value)>0 then begin
           FErrMsg := Value;
           Synchronize(SyncOnError);
@@ -252,13 +264,26 @@ begin
                 end;
               tsSSLConnect:
                 begin
-                  sock.SSLDoConnect;
-                  if sock.SSL.LastError=0 then
+                  sock.SSL.VerifyCert := C.Info.VerifyCert;
+                  sock.SSL.CertCAFile := C.Info.CertCAFile;
+                  sock.SSL.SNIHost := C.Info.TLSHostName;
+                  FInTLSUpgrade := True;
+                  try
+                    sock.SSLDoConnect;
+                  finally
+                    FInTLSUpgrade := False;
+                  end;
+                  if (sock.LastError=0) and (sock.SSL.LastError=0) then
                     Synchronize(SyncAfterUpgradedToSSL)
                   else begin
-                    FErrMsg := sock.SSL.LastErrorDesc;
-                    if Length(FErrMsg)>0 then
-                      Synchronize(SyncOnSSLFailed);
+                    // a failed TLS upgrade leaves the stream unusable:
+                    // report why, then drop the connection (OnDisconnected)
+                    FErrMsg := Trim(sock.SSL.LastErrorDesc);
+                    if FErrMsg='' then
+                      FErrMsg := 'TLS handshake failed';
+                    Synchronize(SyncOnSSLFailed);
+                    C.Free;
+                    Break;
                   end;
                 end;
               tsData:
@@ -405,6 +430,12 @@ begin
     Exit;
   C := TTCPCommand.Create;
   C.Status := tsSSLConnect;
+  C.Info.VerifyCert := FVerifyCert;
+  C.Info.CertCAFile := FCertCAFile;
+  if FTLSHostName<>'' then
+    C.Info.TLSHostName := FTLSHostName
+  else
+    C.Info.TLSHostName := FHost;
   PushCommand(C);
 end;
 
