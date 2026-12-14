@@ -291,7 +291,11 @@ begin
             end;
             C.Free;
           end;
-          if sock.CanRead(20) then
+          // OpenSSL may already hold decrypted bytes (rest of a TLS record
+          // that RecvPacket did not take); select() on the raw socket does
+          // not see those, so check SSL_pending first
+          if (sock.SSL.SSLEnabled and (sock.SSL.WaitingData > 0))
+             or sock.CanRead(20) then
           begin
             FData:= sock.RecvPacket(0);
             if (sock.LastError=0) and (Length(FData)>0) then
