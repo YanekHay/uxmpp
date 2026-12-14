@@ -353,10 +353,14 @@ begin
   for i:=0 to FTCPHandle.Count-1 do
   begin
     TTCPThread(FTCPHandle[i]).Terminate;
-    // TODO: CheckSynchronize()
-    {$IFDEF WIN32}
-    TTCPThread(FTCPHandle[i]).WaitFor;
-    {$ENDIF}
+    // Wait until the thread has really stopped before freeing it (and its
+    // socket). It may be inside Synchronize, which needs the main thread,
+    // so keep serving that instead of a blocking WaitFor.
+    while not TTCPThread(FTCPHandle[i]).Finished do
+      if GetCurrentThreadId = MainThreadID then
+        CheckSynchronize(10)
+      else
+        Sleep(10);
     TTCPThread(FTCPHandle[i]).Free;
   end;
 end;
