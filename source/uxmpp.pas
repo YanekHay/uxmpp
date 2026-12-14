@@ -91,6 +91,9 @@ type
 
     FCurrentID:string; // just test
 
+    FVerifyCert:Boolean;
+    FCertCAFile:string;
+
     procedure DoOnConnected(Sender:TObject);
     procedure DoOnDisconnected(Sender:TObject);
     procedure DoOnDebugXML(Sender:TObject; Value:String);
@@ -160,6 +163,12 @@ type
     property Host:string read FHost write FHost;
     property Port:string read FPort write FPort;
 
+    // TLS: verify the server certificate (on by default; RFC 6120 section 13.7.2).
+    // It must chain to the system CA store or to CertCAFile (PEM, optional),
+    // and be issued for the JID's domain - not for Host, which may differ.
+    property VerifyCert:Boolean read FVerifyCert write FVerifyCert;
+    property CertCAFile:string read FCertCAFile write FCertCAFile;
+
     property OnLogin:TNotifyEvent read FOnLogin write FOnLogin;
     property OnLogout:TNotifyEvent read FOnLogout write FOnLogout;
 
@@ -199,6 +208,8 @@ begin
   FUser := '';
   FPass := '';
   FResource := 'Home';
+  FVerifyCert := True;
+  FCertCAFile := '';
   FRootTag := 'stream:stream';
   FParser := TXMLTagParser.Create;
   FRoomRoster := TStringList.Create;
@@ -266,6 +277,10 @@ begin
 
   FSocket.Host := FHost;
   FSocket.Port := FPort;
+  FSocket.VerifyCert := FVerifyCert;
+  FSocket.CertCAFile := FCertCAFile;
+  // the certificate must be for the XMPP domain (bare JID's domain part)
+  FSocket.TLSHostName := SeparateLeft(SeparateRight(FUser,'@'),'/');
   FSocket.Connect;
 end;
 
@@ -323,8 +338,8 @@ end;
 
 procedure TXmpp.DoOnSSLFailed(Sender:TObject;Value:string);
 begin
-  // what TODO ?
-  DoError('SSL connection failed!');
+  // the socket layer drops the connection after this (-> OnLogout)
+  DoError('TLS failed: '+Value);
 end;
 
 procedure TXmpp.SendCommand(XML: string);
