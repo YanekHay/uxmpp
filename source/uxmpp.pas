@@ -48,6 +48,9 @@ type
 
   TPresenceEvent= procedure(Sender:TObject;Presence_Type,JID,Resource,Status,Photo : string) of object;
   TIqVcardEvent = procedure(Sender:TObject; from_, to_, fn_, photo_type_, photo_bin_ : string) of object;
+  // Sees every iq/message/presence after authentication, before the built-in
+  // handling. Set Handled := True to stop uxmpp from processing it further.
+  TStanzaEvent  = procedure(Sender:TObject; Tag:TXMLTag; var Handled:Boolean) of object;
 
   TXmpp=class
   private
@@ -84,6 +87,7 @@ type
 
     FOnPresence : TPresenceEvent;
     FOnIqVcard  : TIqVcardEvent;
+    FOnStanza   : TStanzaEvent;
 
     FRoomRoster:TStringList;
     FTimer:TTimer;
@@ -155,6 +159,12 @@ type
     procedure LeaveRoom;
     procedure GetRoomList;
 
+    // generic stanza API: send any stanza (caller builds valid, escaped XML),
+    // a fresh stanza id, and the full JID the server bound
+    procedure SendStanza(const XML:string);
+    function  NewID:string;
+    function  BoundJID:string;
+
   published
     property JabberID:string read FUser write FUser;
     property Password:string read FPass write FPass;
@@ -190,6 +200,7 @@ type
 
     property OnPresence: TPresenceEvent read FOnPresence write FOnPresence;
     property OnIqVcard : TIqVcardEvent       read FOnIqVcard write FOnIqVcard;
+    property OnStanza  : TStanzaEvent        read FOnStanza write FOnStanza;
   end;
   
 
@@ -523,6 +534,7 @@ end;
 
 procedure TXmpp.ProsesTags(tag: TXMLTag);
 var s:string;
+    handled:Boolean;
 begin
   if tag.Name='stream:error' then
   begin
@@ -597,6 +609,14 @@ begin
   end else
   
   // stanzas
+  if FAuthd and Assigned(FOnStanza) and
+     ((tag.Name='iq') or (tag.Name='message') or (tag.Name='presence')) then
+  begin
+    handled := False;
+    FOnStanza(Self, tag, handled);
+    if handled then Exit;
+  end;
+
   if tag.Name='iq' then
   begin
     ParsingIQ(tag);
@@ -757,6 +777,21 @@ begin
   s := '<auth xmlns="'+XMLNS_SASL+'" mechanism="PLAIN" xmlns:ga="'+
     XMLNS_GOOG+'" ga:client-uses-full-bind-result="true">'+buf+'</auth>';
   SendCommand(s);
+end;
+
+procedure TXmpp.SendStanza(const XML: string);
+begin
+  SendCommand(XML);
+end;
+
+function TXmpp.NewID: string;
+begin
+  Result := GenerateID;
+end;
+
+function TXmpp.BoundJID: string;
+begin
+  Result := FJID;
 end;
 
 function TXmpp.GenerateID: string;
