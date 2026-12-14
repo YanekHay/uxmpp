@@ -508,14 +508,17 @@ var
   c_tag: TXMLTag;
 begin
   FParser.ParseString(AData, FRootTag);
-//  repeat
+  // one fragment can hold several stanzas (GetFullTag merges stanzas that
+  // arrive in the same read); handle every queued tag, or each later
+  // stanza is processed one step late and the last one never is
+  repeat
     c_tag := FParser.PopTag;
     if (c_tag <> nil) then
     begin
       ProsesTags(c_tag);
       c_tag.Free;
     end;
-//  until (c_tag = nil);
+  until (c_tag = nil);
 end;
 
 procedure TXmpp.ProsesTags(tag: TXMLTag);
